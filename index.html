@@ -633,6 +633,31 @@
             </button>
           </div>
           <div id="quiz-summary" class="hidden p-4 rounded-2xl bg-emeraldSoft border border-emerald-200 text-emeraldDark text-sm"></div>
+
+          <!-- Form Refleksi Siswa (KBC) & Kirim ke Database Spreadsheet -->
+          <div id="reflection-box" class="p-5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+            <h3 class="font-extrabold text-emeraldDark text-base">💛 Refleksi Belajar &amp; Kirim ke Database Guru</h3>
+            <p class="text-xs sm:text-sm text-gray-600">
+              Tuliskan perasaanmu saat belajar operasi matriks hari ini, bagian yang paling berkesan, atau hal yang masih ingin ditanyakan kepada guru.
+            </p>
+            <textarea
+              id="input-refleksi"
+              rows="3"
+              placeholder="Contoh: Saya mulai paham perkalian matriks setelah melihat petunjuk bertahap..."
+              class="w-full px-4 py-3 rounded-xl border border-amber-300 bg-white focus:outline-none focus:ring-2 focus:ring-emeraldMain text-sm"
+            ></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <span id="sync-status" class="text-xs font-semibold text-gray-500">Belum dikirim ke Spreadsheet</span>
+              <button
+                type="button"
+                id="btn-kirim-sheets"
+                onclick="submitResultToSheets()"
+                class="px-5 py-2.5 rounded-xl bg-goldMain hover:bg-amber-700 text-white font-bold text-sm shadow transition active:scale-95"
+              >
+                ☁️ Simpan Hasil &amp; Refleksi ke Database
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -811,6 +836,11 @@
 
   <script>
     // =========================================================
+    // KONFIGURASI BACKEND GOOGLE APPS SCRIPT (GANTI URL INI)
+    // =========================================================
+    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxELafQseK9oFBa1AXpWxFqDS7GSz4XptGfjGnmTLE8hTSK8MQhOjn6Gen1KscH8sVOiw/exec';
+
+    // =========================================================
     // STATE MANAGEMENT & LOCAL STORAGE
     // =========================================================
     const STORAGE_KEY = 'mpi_matriks_man2gorontalo_v1';
@@ -822,6 +852,8 @@
       berlatihDone: false,
       quizScore: 0,
       points: 0,
+      refleksi: '',
+      lastSubmittedAt: '',
       fontSize: 16,
       volume: 70,
       muted: false
@@ -834,6 +866,13 @@
       } catch (e) { console.warn('LocalStorage error:', e); }
       applyFontSize();
       document.getElementById('volume-slider').value = state.volume;
+      const refEl = document.getElementById('input-refleksi');
+      if (refEl && state.refleksi) refEl.value = state.refleksi;
+      const syncEl = document.getElementById('sync-status');
+      if (syncEl && state.lastSubmittedAt) {
+        syncEl.textContent = `✅ Terkirim ke Database (${state.lastSubmittedAt})`;
+        syncEl.className = 'text-xs font-semibold text-emerald-700';
+      }
       updateMuteIcon();
     }
 
@@ -1267,6 +1306,77 @@
     }
 
     // =========================================================
+    // KIRIM HASIL PEKERJAAN & REFLEKSI KE GOOGLE SHEETS
+    // =========================================================
+    async function submitResultToSheets() {
+      const refInput = document.getElementById('input-refleksi');
+      const btn = document.getElementById('btn-kirim-sheets');
+      const syncEl = document.getElementById('sync-status');
+
+      const refleksiText = (refInput ? refInput.value : '').trim();
+      if (!state.nama || !state.kelas) {
+        showToast('⚠️ Lengkapi nama dan kelas terlebih dahulu.');
+        return;
+      }
+      if (!refleksiText) {
+        showToast('✍️ Silakan isi refleksi belajarmu terlebih dahulu ya.');
+        return;
+      }
+
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes('MASUKKAN_DEPLOYMENT_ID_ANDA')) {
+        showToast('⚠️ URL Google Apps Script belum diatur di kode frontend.');
+        return;
+      }
+
+      state.refleksi = refleksiText;
+      saveState();
+
+      const payload = {
+        nama: state.nama,
+        kelas: state.kelas,
+        quizScore: state.quizScore,
+        points: state.points,
+        statusTahap: [
+          state.belajarDone ? 'Belajar' : null,
+          state.bermainDone ? 'Bermain' : null,
+          state.berlatihDone ? 'Berlatih' : null
+        ].filter(Boolean).join(', ') || 'Belum Mulai',
+        refleksi: refleksiText
+      };
+
+      try {
+        btn.disabled = true;
+        btn.textContent = '⏳ Mengirim...';
+        syncEl.textContent = 'Mengirim data ke Google Spreadsheet...';
+        syncEl.className = 'text-xs font-semibold text-amber-700';
+
+        // mode: 'no-cors' digunakan agar request dari GitHub Pages tidak terblokir CORS saat POST ke GAS
+        await fetch(GAS_WEB_APP_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+
+        const nowStr = new Date().toLocaleString('id-ID');
+        state.lastSubmittedAt = nowStr;
+        saveState();
+
+        syncEl.textContent = `✅ Terkirim ke Database (${nowStr})`;
+        syncEl.className = 'text-xs font-semibold text-emerald-700';
+        showToast('✅ Hasil pekerjaan & refleksi berhasil dikirim ke database!');
+        playTone(860, 'sine', 0.2);
+      } catch (err) {
+        syncEl.textContent = '❌ Gagal mengirim. Periksa koneksi internet.';
+        syncEl.className = 'text-xs font-semibold text-red-600';
+        showToast('Gagal mengirim ke database. Coba lagi ya.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '☁️ Simpan Hasil & Refleksi ke Database';
+      }
+    }
+
+    // =========================================================
     // PROGRES, SERTIFIKAT & EKSPOR PDF / PNG
     // =========================================================
     function openProgressModal() {
@@ -1340,7 +1450,7 @@
 
     function confirmResetProgress() {
       localStorage.removeItem(STORAGE_KEY);
-      state = { nama: '', kelas: '', belajarDone: false, bermainDone: false, berlatihDone: false, quizScore: 0, points: 0, fontSize: 16, volume: 70, muted: false };
+      state = { nama: '', kelas: '', belajarDone: false, bermainDone: false, berlatihDone: false, quizScore: 0, points: 0, refleksi: '', lastSubmittedAt: '', fontSize: 16, volume: 70, muted: false };
       applyFontSize();
       closeModal('modal-reset');
       showToast('🔄 Progres belajar telah direset.');
